@@ -2134,18 +2134,33 @@ function wireRequestDetail(id){
    الزيارات
    ============================================================ */
 const TASK_TYPES=['تصوير مراحل المشروع','تقييم','تصوير المبنى','برنامج أثر','تصوير','مسابقة'];
+const VISIT_DIRECTORATES=['مديرية بوشر','مديرية مسقط','مديرية مطرح','مديرية السيب','مديرية العامرات','مديرية قريات'];
+function visitDirectorate(v){ return (v&&v.directorate)||'غير محدد'; }
+function groupVisitsByDirectorate(visits){
+  const map=new Map();
+  (visits||[]).forEach(v=>{
+    const key=visitDirectorate(v);
+    if(!map.has(key)) map.set(key,[]);
+    map.get(key).push(v);
+  });
+  const order=[...VISIT_DIRECTORATES,'غير محدد'];
+  return [...map.entries()].sort((a,b)=>{
+    const ai=order.indexOf(a[0]), bi=order.indexOf(b[0]);
+    return (ai<0?999:ai)-(bi<0?999:bi) || a[0].localeCompare(b[0],'ar');
+  });
+}
 /* Count site entries per visit; a site visited on two visits counts twice. */
 function visitSites(visit){
   return Array.isArray(visit.sites)?visit.sites.filter(site=>site&&typeof site==='object'&&
     ['projectName','location','taskType','description','startTime','endTime'].some(key=>String(site[key]||'').trim())):[];
 }
 function countVisitSites(visits){return visits.reduce((total,visit)=>total+visitSites(visit).length,0);}
-const VISIT_REPORT_HEADERS=['رقم الزيارة','تاريخ الزيارة','عدد المواقع في الزيارة','اسم المشروع / الموقع','الموقع','نوع المهمة','وقت البداية','وقت الانتهاء','من قام بالزيارة','الوصف / الملاحظات'];
-const VISIT_REPORT_WIDTHS=[12,14,16,34,22,20,12,12,28,48];
+const VISIT_REPORT_HEADERS=['رقم الزيارة','تاريخ الزيارة','اسم المشروع / الموقع','الموقع','نوع المهمة','من قام بالزيارة','الوصف / الملاحظات'];
+const VISIT_REPORT_WIDTHS=[12,14,34,22,20,28,48];
 function visitReportRows(visits){
   return visits.flatMap((visit,index)=>{
     const sites=visitSites(visit);
-    return (sites.length?sites:[{}]).map(site=>[index+1,visit.date||'',sites.length,site.projectName||'',site.location||'',site.taskType||'',site.startTime||'',site.endTime||'',reportableNames(visit.conductedBy).join('، '),site.description||'']);
+    return (sites.length?sites:[{}]).map(site=>[index+1,visit.date||'',site.projectName||'',site.location||'',site.taskType||'',reportableNames(visit.conductedBy).join('، '),site.description||'']);
   });
 }
 function visitsMonthOptions(){
@@ -2166,7 +2181,8 @@ function visitsListInnerHtml(list){
         ${v.certified===false?`<span class="badge badge-urgent">بانتظار الاعتماد</span>`:''}
       </div>
       <div class="grid-card-title">${v.date?fmtDate(v.date):'بدون تاريخ'}</div>
-            <div class="grid-card-sub">${esc(typesPreview||(sites[0]&&sites[0].projectName)||'')}</div>
+      <div class="grid-card-sub" style="font-weight:700;color:var(--green-800)">${esc(visitDirectorate(v))}</div>
+      <div class="grid-card-sub">${esc(typesPreview||(sites[0]&&sites[0].projectName)||'')}</div>
       ${sites.some(site=>site.startTime||site.endTime)?`<div class="grid-card-sub" style="margin-top:4px">${sites.slice(0,2).map((site,i)=>`م${i+1}: ${esc(site.startTime||'—')}${site.endTime?' - '+esc(site.endTime):''}`).join(' · ')}${sites.length>2?' · +'+(sites.length-2):''}</div>`:''}
       ${(v.conductedBy&&v.conductedBy.length)?`<div class="grid-card-sub" style="margin-top:3px">${esc(v.conductedBy.join('، '))}</div>`:''}
     </div>`;
@@ -2236,7 +2252,13 @@ function renderVisitAdd(){
   <form id="visitForm" novalidate>
     <div class="section" style="margin-bottom:14px">
       <div class="section-body">
-        <div class="field"><label>تاريخ الزيارة</label><input class="input" type="date" name="visitDate" value="${todayISO()}" required></div>
+        <div class="row2">
+          <div class="field"><label>تاريخ الزيارة</label><input class="input" type="date" name="visitDate" value="${todayISO()}" required></div>
+          <div class="field"><label>المديرية</label><select class="input" name="directorate" required>
+            <option value="">-- اختر المديرية --</option>
+            ${VISIT_DIRECTORATES.map(d=>`<option value="${d}">${d}</option>`).join('')}
+          </select></div>
+        </div>
         <div class="field" style="margin-bottom:0">
           <label>من قام بالزيارة</label>
           <div class="check-grid">${employeeCheckGridHtml('cond')}</div>
@@ -2299,8 +2321,10 @@ function wireVisitAdd(){
     });
     const conductedBy=collectCheckedEmployeeNames(fd,'cond');
     const visitDateEl=e.target.querySelector('[name=visitDate]');
-    const visitDate=normalizeDateField(visitDateEl);
+    const visitDate=(visitDateEl&&visitDateEl.value||'').trim();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(visitDate)){ toast('يرجى اختيار تاريخ صحيح للزيارة',true); visitDateEl?.focus(); return; }
+    const directorate=(fd.get('directorate')||'').trim();
+    if(!directorate){ toast('يرجى اختيار المديرية',true); e.target.querySelector('[name=directorate]')?.focus(); return; }
     const missingSite=sites.find(x=>!(x.projectName||'').trim()||!(x.location||'').trim());
     if(missingSite){ toast('يرجى تعبئة اسم المشروع والموقع قبل الحفظ',true); return; }
     const invalidSiteTime=sites.find(x=>x.startTime&&x.endTime&&x.endTime<x.startTime);
@@ -2313,10 +2337,10 @@ function wireVisitAdd(){
     setLoading(btn,true);
     try{
       const newVisitRef=await addDoc(collection(db,'visits'),{
-        date:visitDate, sites, conductedBy, certified:S.user.role==='lead', createdBy:S.user.name, createdAt:serverTimestamp()
+        date:visitDate, directorate, sites, conductedBy, certified:S.user.role==='lead', createdBy:S.user.name, createdAt:serverTimestamp()
       });
       if(assignedEmp){
-        await createNotification(assignTo, `تم إسناد مهمة زيارة لك بتاريخ ${fmtDateShort(visitDate)}${visitStartTime?' الساعة '+visitStartTime:''}، يجب الاطلاع عليها من خلال المنصة`, 'portal-visit-detail', newVisitRef.id);
+        await createNotification(assignTo, `تم إسناد مهمة زيارة لك بتاريخ ${fmtDateShort(visitDate)} — ${directorate}، يرجى الاطلاع على تفاصيل المواقع داخل الزيارة`, 'portal-visit-detail', newVisitRef.id);
         S.filters.visitsMonth=monthKey(visitDate);
         showAssignmentSentOverlay(assignedEmp, visitDate, sites);
         return;
@@ -2396,7 +2420,13 @@ function renderVisitDetail(id){
   <form id="visitEditForm" novalidate>
     <div class="section" style="margin-bottom:14px">
       <div class="section-body">
-        <div class="field"><label>تاريخ الزيارة</label><input class="input" type="date" name="visitDate" value="${esc(v.date||'')}"></div>
+        <div class="row2">
+          <div class="field"><label>تاريخ الزيارة</label><input class="input" type="date" name="visitDate" value="${esc(v.date||'')}" required></div>
+          <div class="field"><label>المديرية</label><select class="input" name="directorate" required>
+            <option value="">-- اختر المديرية --</option>
+            ${VISIT_DIRECTORATES.map(d=>`<option value="${d}" ${v.directorate===d?'selected':''}>${d}</option>`).join('')}
+          </select></div>
+        </div>
         <div class="field" style="margin-bottom:0">
           <label>من قام بالزيارة</label>
           <div class="check-grid">${employeeCheckGridHtml('cond', v.conductedBy)}</div>
@@ -2467,17 +2497,19 @@ function wireVisitDetail(id){
     const conductedBy=collectCheckedEmployeeNames(fd,'cond');
     /* قراءة التاريخ مباشرة من عنصر الإدخال كإجراء احترازي إضافي، بدل الاعتماد حصراً على FormData */
     const dateEl=e.target.querySelector('[name=visitDate]');
-    const visitDate=normalizeDateField(dateEl);
-    if(visitDate && !/^\d{4}-\d{2}-\d{2}$/.test(visitDate)){ toast('يرجى اختيار تاريخ صحيح للزيارة',true); dateEl?.focus(); return; }
+    const visitDate=(dateEl&&dateEl.value||'').trim();
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(visitDate)){ toast('يرجى اختيار تاريخ صحيح للزيارة',true); dateEl?.focus(); return; }
+    const directorate=(fd.get('directorate')||'').trim();
+    if(!directorate){ toast('يرجى اختيار المديرية',true); e.target.querySelector('[name=directorate]')?.focus(); return; }
     const missingSite=sites.find(x=>!(x.projectName||'').trim()||!(x.location||'').trim());
     if(missingSite){ toast('يرجى تعبئة اسم المشروع والموقع قبل الحفظ',true); return; }
     const invalidSiteTime=sites.find(x=>x.startTime&&x.endTime&&x.endTime<x.startTime);
     if(invalidSiteTime){ toast('وقت انتهاء زيارة أحد المواقع يجب أن يكون بعد وقت البداية',true); return; }
     setLoading(btn,true);
     try{
-      await updateDoc(doc(db,'visits',id),{date:visitDate, startTime:'', endTime:'', sites, conductedBy, updatedAt:serverTimestamp()});
+      await updateDoc(doc(db,'visits',id),{date:visitDate,directorate,startTime:'',endTime:'',sites,conductedBy,updatedAt:serverTimestamp()});
       const localVisit=S.visits.find(x=>x.id===id);
-      if(localVisit){ localVisit.date=visitDate; localVisit.startTime=''; localVisit.endTime=''; localVisit.sites=sites; localVisit.conductedBy=conductedBy; }
+      if(localVisit){ localVisit.date=visitDate; localVisit.directorate=directorate; localVisit.startTime=''; localVisit.endTime=''; localVisit.sites=sites; localVisit.conductedBy=conductedBy; }
       toast('تم حفظ التعديلات بنجاح');
       if(visitDate) S.filters.visitsMonth=monthKey(visitDate);
       go('portal-visits');
@@ -3788,7 +3820,7 @@ function detailedSubjectReportHtml(){
   const title=(S.filters.subjectQuery||'').trim()||'جميع الموضوعات';
   let sections='';
   if(requestItems.length){ const rows=requestItems.map((item,i)=>{const r=item.data;return [i+1,r.requestNumber||'',r.event?.name||item.title||'',r.event?.date||item.date||'',r.requester?.directorate||'',r.event?.location||'',{text:statusLabel(r.status),statusClass:reportStatusClass(statusLabel(r.status))},priorityLabel(r.priority),empNamesFromIds(r.internal?.assignedPhotographers).join('، '),empNamesFromIds(r.internal?.assignedEditors).join('، '),productionStageLabel(r.production?.stage),r.internal?.teamNotes||r.production?.notes||''];}); sections+=reportSheetHtml('طلبات التصوير المرتبطة بالموضوع',`${start} إلى ${end}`,['م','رقم الطلب','الموضوع','التاريخ','الجهة','الموقع','الحالة','الأولوية','التصوير','المونتاج','مرحلة الإنتاج','الملاحظات'],rows); }
-  if(visitItems.length){const visits=visitItems.map(item=>item.data);sections+=reportSheetHtml('الزيارات المرتبطة بالموضوع',`${start} إلى ${end} · ${visits.length} زيارات · ${countVisitSites(visits)} مواقع`,VISIT_REPORT_HEADERS,visitReportRows(visits));}
+  if(visitItems.length){const visits=visitItems.map(item=>item.data);groupVisitsByDirectorate(visits).forEach(([directorate,list])=>{sections+=reportSheetHtml(`الزيارات المرتبطة بالموضوع — ${directorate}`,`${start} إلى ${end} · ${list.length} زيارة`,VISIT_REPORT_HEADERS,visitReportRows(list));});}
   if(meetingItems.length){ const rows=meetingItems.map((item,i)=>{const m=item.data;return [i+1,m.title||item.title||'',m.date||item.date||'',m.startTime||'',m.endTime||'',m.location||'',empNamesFromIds(m.attendees).join('، '),m.agenda||'',m.notes||''];}); sections+=reportSheetHtml('الاجتماعات المرتبطة بالموضوع',`${start} إلى ${end}`,['م','عنوان الاجتماع','التاريخ','وقت البداية','وقت الانتهاء','المكان','الحضور','جدول الأعمال','الملاحظات / المحضر'],rows); }
   if(taskItems.length){ const rows=taskItems.map((item,i)=>{const t=item.data;return [i+1,t.title||item.title||'',t.startDate||item.date||'',t.endDate||'',reportableNames(t.responsible).join('، '),{text:taskStatusLabel(t.status),statusClass:reportStatusClass(taskStatusLabel(t.status))},t.notes||''];}); sections+=reportSheetHtml('جدول الأعمال المرتبط بالموضوع',`${start} إلى ${end}`,['م','الموضوع / المشروع','تاريخ البدء','تاريخ الانتهاء','المسؤول','الحالة','التحديات / الملاحظات'],rows); }
   return `<section class="report-sheet" style="border-color:var(--gold-500)"><div class="report-sheet-head"><h3>${icon('search')} تقرير حالة موضوع: ${esc(title)}</h3><span>${esc(start)} إلى ${esc(end)}</span></div><div class="section-body"><div class="report-summary-strip" style="margin-bottom:0"><div class="report-summary-item"><strong>${items.length}</strong><span>إجمالي السجلات المرتبطة</span></div><div class="report-summary-item"><strong>${requestItems.length}</strong><span>طلبات تصوير</span></div><div class="report-summary-item"><strong>${visitItems.length}</strong><span>زيارات</span></div><div class="report-summary-item"><strong>${countVisitSites(visitItems.map(item=>item.data))}</strong><span>المواقع</span></div><div class="report-summary-item"><strong>${meetingItems.length+taskItems.length}</strong><span>اجتماعات وأعمال</span></div></div></div></section>${sections||'<div class="report-sheet"><div class="section-body"><div class="empty-state"><h3>لا توجد بيانات مطابقة للموضوع خلال الفترة المحددة</h3></div></div></div>'}`;
@@ -3835,7 +3867,9 @@ function tasksStructuredReport(data){
 }
 function visitsStructuredReport(data){
   const visits=data.visits.slice().sort((a,b)=>(a.date||'').localeCompare(b.date||''));
-  return reportSheetHtml('جدول الزيارات',`${data.period.label} · ${visits.length} زيارات · ${countVisitSites(visits)} مواقع`,VISIT_REPORT_HEADERS,visitReportRows(visits));
+  const groups=groupVisitsByDirectorate(visits);
+  if(!groups.length) return reportSheetHtml('جدول الزيارات',data.period.label,VISIT_REPORT_HEADERS,[]);
+  return groups.map(([directorate,list])=>reportSheetHtml(`جدول الزيارات — ${directorate}`,`${data.period.label} · ${list.length} زيارة`,VISIT_REPORT_HEADERS,visitReportRows(list))).join('');
 }
 function requestsStructuredReport(data){
   const rows=data.requests.slice().sort((a,b)=>(a.event?.date||'').localeCompare(b.event?.date||'')).map((r,i)=>[i+1,r.requestNumber||'',r.event?.name||'',r.event?.date||'',r.requester?.directorate||'',r.event?.location||'',{text:statusLabel(r.status),statusClass:reportStatusClass(statusLabel(r.status))},priorityLabel(r.priority),empNamesFromIds(r.internal?.assignedPhotographers).join('، '),empNamesFromIds(r.internal?.assignedEditors).join('، '),r.internal?.teamNotes||r.production?.notes||'']);
@@ -3847,8 +3881,8 @@ function meetingsStructuredReport(data){
 }
 function performanceStructuredReport(data){
   const stats=computeReportStats(data.period.start,data.period.end);
-  const rows=stats.perEmp.map((r,i)=>[i+1,r.emp.name,r.asPhotog,r.asEditor,r.visitsLogged,r.sitesVisited,r.meetingsAttended,r.total]);
-  return reportSheetHtml('أداء الموظفين',data.period.label,['م','الموظف','طلبات تصوير','مونتاج','زيارات','المواقع','اجتماعات','الإجمالي'],rows);
+  const rows=stats.perEmp.map((r,i)=>[i+1,r.emp.name,r.asPhotog,r.asEditor,r.visitsLogged,r.meetingsAttended,r.total]);
+  return reportSheetHtml('أداء الموظفين',data.period.label,['م','الموظف','طلبات تصوير','مونتاج','زيارات','اجتماعات','الإجمالي'],rows);
 }
 
 function reportBodyHtml(){
@@ -3860,7 +3894,7 @@ function reportBodyHtml(){
   if(selected==='all'||selected==='requests') sections+=requestsStructuredReport(data);
   if(selected==='all'||selected==='meetings') sections+=meetingsStructuredReport(data);
   if(selected==='all'||selected==='performance') sections+=performanceStructuredReport(data);
-  return `<div class="print-header"><img src="data:image/png;base64,${LOGO_B64}" alt=""><div><h2>تقرير فريق التصوير — ${esc(data.period.label)}</h2><p>دائرة الفعاليات والتوعية - بلدية مسقط</p></div></div><div class="report-summary-strip"><div class="report-summary-item"><strong>${stats.reqTotal}</strong><span>طلبات تصوير</span></div><div class="report-summary-item"><strong>${stats.visitDays}</strong><span>زيارات</span></div><div class="report-summary-item"><strong>${stats.totalSiteVisits}</strong><span>المواقع</span></div><div class="report-summary-item"><strong>${data.tasks.length}</strong><span>بنود جدول الأعمال</span></div><div class="report-summary-item"><strong>${stats.meetingsTotal}</strong><span>اجتماعات</span></div></div>${sections}${detailedSubjectReportHtml()}`;
+  return `<div class="print-header"><img src="data:image/png;base64,${LOGO_B64}" alt=""><div><h2>تقرير فريق التصوير — ${esc(data.period.label)}</h2><p>دائرة الفعاليات والتوعية - بلدية مسقط</p></div></div><div class="report-summary-strip"><div class="report-summary-item"><strong>${stats.reqTotal}</strong><span>طلبات تصوير</span></div><div class="report-summary-item"><strong>${stats.visitDays}</strong><span>زيارات</span></div><div class="report-summary-item"><strong>${data.tasks.length}</strong><span>بنود جدول الأعمال</span></div><div class="report-summary-item"><strong>${stats.meetingsTotal}</strong><span>اجتماعات</span></div></div>${sections}${detailedSubjectReportHtml()}`;
 }
 function renderReports(){
   if(S.user.role!=='lead') return `<div class="empty-state">${icon('alert')}<h3>هذه الصفحة مخصصة للمشرف فقط</h3></div>`;
@@ -3988,9 +4022,9 @@ function appendSubjectSheetToWorkbook(XLSX,wb){
   const {start,end}=subjectReportBounds(); const items=subjectReportItems(); const title=(S.filters.subjectQuery||'').trim()||'جميع الموضوعات';
   const requestItems=items.filter(i=>i.kind==='request'),visitItems=items.filter(i=>i.kind==='visit'),meetingItems=items.filter(i=>i.kind==='meeting'),taskItems=items.filter(i=>i.kind==='task');
   const addSheet=(name,headers,rows,widths)=>{const aoa=[['تقرير حالة موضوع'],['الموضوع',title],['الفترة',start,'إلى',end],[],headers,...rows];const ws=XLSX.utils.aoa_to_sheet(aoa);ws['!cols']=widths.map(w=>({wch:w}));ws['!merges']=[{s:{r:0,c:0},e:{r:0,c:Math.max(0,headers.length-1)}}];styleExcelWorksheet(ws,XLSX,4);XLSX.utils.book_append_sheet(wb,ws,name.slice(0,31));};
-  addSheet('حالة الموضوع',['البيان','القيمة'],[['الموضوع',title],['من تاريخ',start],['إلى تاريخ',end],['إجمالي السجلات',items.length],['طلبات التصوير',requestItems.length],['الزيارات',visitItems.length],['المواقع',countVisitSites(visitItems.map(item=>item.data))],['الاجتماعات',meetingItems.length],['جدول الأعمال',taskItems.length]],[24,42]);
+  addSheet('حالة الموضوع',['البيان','القيمة'],[['الموضوع',title],['من تاريخ',start],['إلى تاريخ',end],['إجمالي السجلات',items.length],['طلبات التصوير',requestItems.length],['الزيارات',visitItems.length],['الاجتماعات',meetingItems.length],['جدول الأعمال',taskItems.length]],[24,42]);
   if(requestItems.length) addSheet('الموضوع-طلبات',['م','رقم الطلب','الموضوع','التاريخ','الجهة','الموقع','الحالة','الأولوية','التصوير','المونتاج','مرحلة الإنتاج','الملاحظات'],requestItems.map((item,i)=>{const r=item.data;return [i+1,r.requestNumber||'',r.event?.name||item.title||'',r.event?.date||item.date||'',r.requester?.directorate||'',r.event?.location||'',statusLabel(r.status),priorityLabel(r.priority),empNamesFromIds(r.internal?.assignedPhotographers).join('، '),empNamesFromIds(r.internal?.assignedEditors).join('، '),productionStageLabel(r.production?.stage),r.internal?.teamNotes||r.production?.notes||''];}),[6,15,34,14,24,24,16,14,24,24,18,45]);
-  if(visitItems.length) addSheet('الموضوع-زيارات',VISIT_REPORT_HEADERS,visitReportRows(visitItems.map(item=>item.data)),VISIT_REPORT_WIDTHS);
+  if(visitItems.length) groupVisitsByDirectorate(visitItems.map(item=>item.data)).forEach(([directorate,list])=>addSheet(('موضوع-زيارات-'+directorate.replace('مديرية ','')).slice(0,31),VISIT_REPORT_HEADERS,visitReportRows(list),VISIT_REPORT_WIDTHS));
   if(meetingItems.length) addSheet('الموضوع-اجتماعات',['م','عنوان الاجتماع','التاريخ','وقت البداية','وقت الانتهاء','المكان','الحضور','جدول الأعمال','الملاحظات / المحضر'],meetingItems.map((item,i)=>{const m=item.data;return [i+1,m.title||item.title||'',m.date||item.date||'',m.startTime||'',m.endTime||'',m.location||'',empNamesFromIds(m.attendees).join('، '),m.agenda||'',m.notes||''];}),[6,34,14,12,12,24,30,45,45]);
   if(taskItems.length) addSheet('الموضوع-أعمال',['م','الموضوع / المشروع','تاريخ البدء','تاريخ الانتهاء','المسؤول','الحالة','التحديات / الملاحظات'],taskItems.map((item,i)=>{const t=item.data;return [i+1,t.title||item.title||'',t.startDate||item.date||'',t.endDate||'',reportableNames(t.responsible).join('، '),taskStatusLabel(t.status),t.notes||''];}),[6,38,14,14,28,16,50]);
 }
@@ -4001,14 +4035,35 @@ async function exportReportToExcel(){
     const XLSX=await ensureXLSXLoaded(),data=reportPeriodData(),wb=XLSX.utils.book_new(),selected=selectedReportContentType(); wb.Workbook=wb.Workbook||{}; wb.Workbook.Views=[{RTL:true}];
     const add=(name,headers,rows,widths)=>{const aoa=[[`تقرير فريق التصوير - ${name}`],[`الفترة: ${data.period.label}`],[],headers,...rows];const ws=XLSX.utils.aoa_to_sheet(aoa);ws['!cols']=widths.map(w=>({wch:w}));ws['!merges']=[{s:{r:0,c:0},e:{r:0,c:Math.max(0,headers.length-1)}},{s:{r:1,c:0},e:{r:1,c:Math.max(0,headers.length-1)}}];styleExcelWorksheet(ws,XLSX,3);XLSX.utils.book_append_sheet(wb,ws,name.slice(0,28));};
     const summaryStats=computeReportStats(data.period.start,data.period.end);
-    add('ملخص التقرير',['البيان','العدد'],[['طلبات التصوير',summaryStats.reqTotal],['الزيارات',summaryStats.visitDays],['المواقع',summaryStats.totalSiteVisits],['جدول الأعمال',data.tasks.length],['الاجتماعات',summaryStats.meetingsTotal]],[30,16]);
+    add('ملخص التقرير',['البيان','العدد'],[['طلبات التصوير',summaryStats.reqTotal],['الزيارات',summaryStats.visitDays],['جدول الأعمال',data.tasks.length],['الاجتماعات',summaryStats.meetingsTotal]],[30,16]);
     if(selected==='all'||selected==='tasks') add('جدول الأعمال',['م','الموضوع / المشروع','تاريخ البدء','تاريخ الانتهاء','المسؤول','الحالة','التحديات / الملاحظات'],data.tasks.map((t,i)=>[i+1,t.title||'',t.startDate||'',t.endDate||'',reportableNames(t.responsible).join('، '),taskReportStatusLabel(t,data.period),t.notes||'']),[6,38,14,14,28,16,50]);
-    if(selected==='all'||selected==='visits') add('جدول الزيارات',VISIT_REPORT_HEADERS,visitReportRows(data.visits),VISIT_REPORT_WIDTHS);
+    if(selected==='all'||selected==='visits') groupVisitsByDirectorate(data.visits).forEach(([directorate,list])=>add(('زيارات-'+directorate.replace('مديرية ','')).slice(0,28),VISIT_REPORT_HEADERS,visitReportRows(list),VISIT_REPORT_WIDTHS));
     if(selected==='all'||selected==='requests') add('طلبات التصوير',['م','رقم الطلب','الموضوع','التاريخ','الجهة','الموقع','الحالة','الأولوية','التصوير','المونتاج','الملاحظات'],data.requests.map((r,i)=>[i+1,r.requestNumber||'',r.event?.name||'',r.event?.date||'',r.requester?.directorate||'',r.event?.location||'',statusLabel(r.status),priorityLabel(r.priority),empNamesFromIds(r.internal?.assignedPhotographers).join('، '),empNamesFromIds(r.internal?.assignedEditors).join('، '),r.internal?.teamNotes||r.production?.notes||'']),[6,14,34,14,24,24,16,14,24,24,45]);
     if(selected==='all'||selected==='meetings') add('الاجتماعات',['م','عنوان الاجتماع','التاريخ','وقت البداية','وقت الانتهاء','المكان','الحضور','جدول الأعمال','الملاحظات / المحضر'],data.meetings.map((m,i)=>[i+1,m.title||'',m.date||'',m.startTime||'',m.endTime||'',m.location||'',empNamesFromIds(m.attendees).join('، '),m.agenda||'',m.notes||'']),[6,34,14,12,12,24,30,45,45]);
-    if(selected==='all'||selected==='performance'){const st=computeReportStats(data.period.start,data.period.end);add('أداء الموظفين',['م','الموظف','طلبات تصوير','مونتاج','زيارات','المواقع','اجتماعات','الإجمالي'],st.perEmp.map((r,i)=>[i+1,r.emp.name,r.asPhotog,r.asEditor,r.visitsLogged,r.sitesVisited,r.meetingsAttended,r.total]),[6,30,14,14,12,12,12,12]);}
+    if(selected==='all'||selected==='performance'){const st=computeReportStats(data.period.start,data.period.end);add('أداء الموظفين',['م','الموظف','طلبات تصوير','مونتاج','زيارات','اجتماعات','الإجمالي'],st.perEmp.map((r,i)=>[i+1,r.emp.name,r.asPhotog,r.asEditor,r.visitsLogged,r.meetingsAttended,r.total]),[6,30,14,14,12,12,12]);}
     appendSubjectSheetToWorkbook(XLSX,wb); XLSX.writeFile(wb,`تقرير-فريق-التصوير-${selected}-${data.period.label}.xlsx`); setLoading(btn,false,'<span>'+icon('doc')+' Excel</span>');toast('تم تصدير التقرير بنجاح');
   }catch(err){console.error(err);setLoading(btn,false,'<span>'+icon('doc')+' Excel</span>');toast('تعذر التصدير، الرجاء التأكد من الاتصال بالإنترنت',true);}
+}
+function newsletterAutoData(type,period){
+  const p=reportPeriodBounds(type,period);
+  const visits=S.visits.filter(v=>!v.deleted&&v.certified!==false&&v.date&&v.date>=p.start&&v.date<=p.end);
+  const wilayaMap=new Map(), directorateMap=new Map();
+  visits.forEach(v=>{
+    const d=visitDirectorate(v);
+    if(!directorateMap.has(d)) directorateMap.set(d,{directorate:d,count:0,items:[]});
+    const group=directorateMap.get(d); group.count++;
+    visitSites(v).forEach(site=>{
+      const loc=(site.location||'').trim()||'غير محدد';
+      wilayaMap.set(loc,(wilayaMap.get(loc)||0)+1);
+      group.items.push({date:v.date||'',projectName:site.projectName||'',location:loc,taskType:site.taskType||'',description:site.description||''});
+    });
+  });
+  const requests=S.requests.filter(r=>!r.deleted&&r.event&&r.event.date&&r.event.date>=p.start&&r.event.date<=p.end);
+  return {
+    wilayatVisits:[...wilayaMap.entries()].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count),
+    projectCoverage:[...directorateMap.values()].sort((a,b)=>VISIT_DIRECTORATES.indexOf(a.directorate)-VISIT_DIRECTORATES.indexOf(b.directorate)),
+    events:requests.map(r=>({name:r.event?.name||'',location:r.event?.location||''})).filter(e=>e.name)
+  };
 }
 function periodTypeLabel(t){ return t==='quarter'?'ربع سنوي':t==='year'?'سنوي':'شهري'; }
 function periodTypeTitleLabel(t){ return t==='quarter'?'ربع السنوية':t==='year'?'السنوية':'الشهرية'; }
@@ -4175,9 +4230,10 @@ function nlCoverageRowHtml(idx,data){
   nlCoveragePhotos[idx]=nlCoveragePhotos[idx]||JSON.parse(JSON.stringify(data.photos||[]));
   return `<div class="nl-coverage-block" data-crow="${idx}">
     <div class="row2" style="margin-bottom:8px">
-      <div class="field" style="margin-bottom:0">${acFieldHtml('cname_'+idx, data.directorate, 'المديرية / الجهة', 'directorate')}</div>
-      <div class="field" style="margin-bottom:0;max-width:120px"><input class="input" type="number" min="0" name="ccount_${idx}" value="${data.count!=null?data.count:''}" placeholder="العدد"></div>
+      <div class="field" style="margin-bottom:0"><input class="input" name="cname_${idx}" value="${esc(data.directorate||'')}" readonly></div>
+      <div class="field" style="margin-bottom:0;max-width:120px"><input class="input" type="number" name="ccount_${idx}" value="${data.count!=null?data.count:''}" readonly></div>
     </div>
+    ${(data.items||[]).length?`<div class="delivery-note" style="margin-bottom:10px">${data.items.map(item=>`<div style="margin-bottom:6px"><strong>${esc(item.projectName||'موقع')}</strong> · ${esc(item.location||'')}${item.taskType?' · '+esc(item.taskType):''}${item.date?' · '+esc(item.date):''}</div>`).join('')}</div>`:''}
     <div class="check-grid" data-cphotos-grid="${idx}">${nlCoveragePhotosGridHtml(idx)}</div>
     <input type="file" data-cphoto-input="${idx}" accept="image/*" multiple style="display:none">
     <button type="button" class="btn btn-outline btn-sm" data-cphoto-add="${idx}" style="margin-top:8px">${icon('plus')} إضافة صورة لهذا الموقع</button>
@@ -4191,6 +4247,28 @@ function nlCoveragePhotosGridHtml(idx){
       <input class="input" style="font-size:11px;padding:7px 9px" data-cphoto-caption="${idx}:${i}" value="${esc(p.caption||'')}" placeholder="وصف الصورة (اختياري)">
       <button type="button" data-remove-cphoto="${idx}:${i}" style="position:absolute;top:6px;left:6px;background:rgba(0,0,0,.55);color:#fff;border:none;border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center;cursor:pointer">${icon('x')}</button>
     </div>`).join('');
+}
+function currentNewsletterFormPeriod(){
+  const form=$('#nlForm'); if(!form) return null;
+  const fd=new FormData(form), type=fd.get('periodType')||'month';
+  if(type==='month') return {type,period:fd.get('periodValue')||todayISO().slice(0,7)};
+  if(type==='quarter') return {type,period:`${fd.get('periodYear')}-Q${fd.get('periodQuarter')}`};
+  return {type,period:String(fd.get('periodYear')||new Date().getFullYear())};
+}
+function syncNewsletterFromPlatform(){
+  const p=currentNewsletterFormPeriod(); if(!p) return;
+  const auto=newsletterAutoData(p.type,p.period);
+  const oldCoveragePhotos={};
+  $all('[data-crow]').forEach(row=>{const idx=row.dataset.crow,name=$(`[name="cname_${idx}"]`)?.value||'';if(name) oldCoveragePhotos[name]=nlCoveragePhotos[idx]||[];});
+  const oldEventPhotos={};
+  $all('[data-erow]').forEach(row=>{const idx=row.dataset.erow,name=$(`[name="ename_${idx}"]`)?.value||'';if(name) oldEventPhotos[name]=nlEventPhotos[idx]||[];});
+  nlCoveragePhotos={}; nlEventPhotos={};
+  auto.projectCoverage.forEach((c,i)=>{nlCoveragePhotos[i]=oldCoveragePhotos[c.directorate]||[];});
+  auto.events.forEach((ev,i)=>{nlEventPhotos[i]=oldEventPhotos[ev.name]||[];});
+  nlWilayatCount=Math.max(1,auto.wilayatVisits.length); nlCoverageCount=Math.max(1,auto.projectCoverage.length); nlEventsCount=Math.max(1,auto.events.length);
+  $('#nlWilayatWrap').innerHTML=(auto.wilayatVisits.length?auto.wilayatVisits:[{}]).map((w,i)=>nlWilayatRowHtml(i,w)).join('');
+  $('#nlCoverageWrap').innerHTML=(auto.projectCoverage.length?auto.projectCoverage:[{}]).map((c,i)=>nlCoverageRowHtml(i,c)).join('');
+  $('#nlEventsWrap').innerHTML=(auto.events.length?auto.events:[{}]).map((ev,i)=>nlEventRowHtml(i,ev)).join('');
 }
 function renderNewsletterAdd(editId){
   if(S.user.role!=='lead') return `<div class="empty-state">${icon('alert')}<h3>هذه الصفحة مخصصة للمشرف فقط</h3></div>`;
@@ -4240,6 +4318,8 @@ function renderNewsletterAdd(editId){
     <div class="section" style="margin-bottom:14px">
       <div class="section-head">${icon('camera')} تغطية المشاريع (حسب المديرية)</div>
       <div class="section-body">
+        <p class="hint" style="margin-bottom:10px">تظهر المديريات ومشاريعها تلقائياً من سجلات الزيارات. المطلوب فقط إرفاق الصور قبل الطباعة.</p>
+        <button type="button" class="btn btn-outline btn-sm" id="nlSyncPlatform" style="margin-bottom:10px">${icon('check')} تحديث البيانات من المنصة</button>
         <div id="nlCoverageWrap">${(projectCoverage.length?projectCoverage:[{}]).map((c,i)=>nlCoverageRowHtml(i,c)).join('')}</div>
         <button type="button" class="btn btn-outline btn-sm" id="nlAddCoverage">${icon('plus')} إضافة مديرية</button>
       </div>
@@ -4279,6 +4359,7 @@ function wireNewsletterAdd(editId){
     b.classList.add('on');
     $('#nlForm input[name=periodType]').value=b.dataset.nltype;
     $('#nlPeriodValueWrap').innerHTML=nlPeriodValueHtml(b.dataset.nltype, null);
+    syncNewsletterFromPlatform();
   }));
   $('#nlAddWilayat').addEventListener('click',()=>{
     $('#nlWilayatWrap').insertAdjacentHTML('beforeend', nlWilayatRowHtml(nlWilayatCount));
@@ -4288,6 +4369,10 @@ function wireNewsletterAdd(editId){
     $('#nlEventsWrap').insertAdjacentHTML('beforeend', nlEventRowHtml(nlEventsCount));
     nlEventsCount++;
   });
+  const syncBtn=$('#nlSyncPlatform');
+  if(syncBtn) syncBtn.addEventListener('click',()=>{syncNewsletterFromPlatform();toast('تم تحديث بيانات النشرة من الزيارات والطلبات المسجلة');});
+  $('#nlPeriodValueWrap').addEventListener('change',()=>syncNewsletterFromPlatform());
+  if(!editId) setTimeout(syncNewsletterFromPlatform,0);
   $('#nlAddCoverage').addEventListener('click',()=>{
     $('#nlCoverageWrap').insertAdjacentHTML('beforeend', nlCoverageRowHtml(nlCoverageCount));
     nlCoverageCount++;
@@ -4390,12 +4475,10 @@ function wireNewsletterAdd(editId){
       const name=fd.get('ename_'+idx), loc=fd.get('eloc_'+idx);
       if(name) events.push({name, location:loc||''});
     });
-    const projectCoverage=[];
-    $all('[data-crow]').forEach(row=>{
-      const idx=row.dataset.crow;
-      const name=fd.get('cname_'+idx), count=fd.get('ccount_'+idx);
-      if(name) projectCoverage.push({directorate:name, count:parseInt(count,10)||0});
-    });
+    const autoData=newsletterAutoData(periodType,period);
+    const projectCoverage=autoData.projectCoverage;
+    if(autoData.wilayatVisits.length){ wilayatVisits.length=0; autoData.wilayatVisits.forEach(x=>wilayatVisits.push(x)); }
+    if(autoData.events.length){ events.length=0; autoData.events.forEach(x=>events.push(x)); }
     setLoading(btn,true);
     try{
       let newsletterId=editId;
@@ -4509,8 +4592,9 @@ function renderNewsletterView(id){
           <div class="nl-coverage-card">
             <div class="nl-coverage-card-head">
               <span>${esc(c.directorate)}</span>
-              <strong>العدد ${c.count}</strong>
+              <strong>عدد الزيارات ${c.count}</strong>
             </div>
+            ${(c.items||[]).length?`<div style="font-size:11px;line-height:1.8;color:var(--ink-700);margin:8px 0 10px">${c.items.map(item=>`<div>• ${esc(item.projectName||'موقع')} — ${esc(item.location||'')}${item.taskType?' — '+esc(item.taskType):''}</div>`).join('')}</div>`:''}
             <div class="nl-photo-grid" data-view-cphotos="${ci}"></div>
           </div>`).join('')}
       </div>
