@@ -824,6 +824,9 @@ function authErrorMessage(err){
 /* التوجيه Router */
 let formInProgress=false; /* يمنع إعادة رسم الصفحة كاملة بسبب تحديثات لحظية غير متعلقة، بينما المستخدم يعبّئ نموذجاً طويلاً فيه بيانات غير محفوظة (كنموذج النشرة) — يُصفّر تلقائياً مع أي تنقّل */
 function go(route,param){
+  if(isViewer() && !['portal-visits','portal-visit-detail','landing','login'].includes(route)){
+    route='portal-visits'; param=null;
+  }
   if(requestFormDirty && S.route.startsWith('portal-request') && route!==S.route){
     if(!confirm('لديك بيانات غير محفوظة في طلب التصوير. هل تريد المغادرة دون حفظها؟')) return;
     requestFormDirty=false;
@@ -845,6 +848,14 @@ window.addEventListener('hashchange',()=>{
 /* ---------------- الاشتراك في البيانات الحية (Firestore) ---------------- */
 let unsubs=[];
 function clearSubs(){ unsubs.forEach(u=>{try{u()}catch(e){}}); unsubs=[]; }
+function subscribeViewerVisitsOnly(){
+  clearSubs();
+  S.employees=[]; S.requests=[]; S.meetings=[]; S.tasks=[]; S.newsletters=[]; S.notifications=[];
+  unsubs.push(onSnapshot(query(collection(db,'visits'),orderBy('date','desc')),snap=>{
+    S.visits=snap.docs.map(d=>({id:d.id,...d.data()}));
+    if(!formInProgress) render();
+  },err=>console.error('viewer visits sub',err)));
+}
 function subscribeAll(){
   clearSubs();
   unsubs.push(onSnapshot(query(collection(db,'employees'),orderBy('name')),snap=>{
@@ -889,9 +900,13 @@ onAuthStateChanged(auth, async (fbUser)=>{
       const snap=await getDoc(doc(db,'employees',fbUser.uid));
       if(snap.exists() && snap.data().active!==false){
         S.user={id:fbUser.uid,...snap.data()};
-        subscribeAll();
+        if(S.user.role==='viewer') subscribeViewerVisitsOnly(); else subscribeAll();
         S.ready=true;
         updateDoc(doc(db,'employees',fbUser.uid),{lastLoginAt:serverTimestamp()}).catch(err=>console.error('lastLogin',err));
+        if(S.user.role==='viewer'){
+          if(S.route!=='portal-visits'&&S.route!=='portal-visit-detail'){ go('portal-visits'); return; }
+          render(); return;
+        }
         if(S.route==='landing'||S.route==='login'){ go('portal-dashboard'); return; }
         render(); return;
       } else if(snap.exists()){
@@ -1008,10 +1023,10 @@ function topbarHtml(){
       </div>
       ${u?`
       <div class="topbar-user">
-        <div style="position:relative">
+        ${!isViewer()?`<div style="position:relative">
           <button class="topbar-bell" id="notifBellBtn">${icon('bell')}${S.notifications.filter(n=>!n.read).length>0?`<span class="notif-badge">${S.notifications.filter(n=>!n.read).length>9?'9+':S.notifications.filter(n=>!n.read).length}</span>`:''}</button>
           ${S.notifMenuOpen?notifPanelHtml():''}
-        </div>
+        </div>`:''}
         <button class="topbar-avatar" id="avatarBtn">${avatarInner(u)}</button>
         ${S.menuOpen?`
         <div class="topbar-menu" id="topMenu">
@@ -1019,16 +1034,18 @@ function topbarHtml(){
             <div style="font-weight:800;font-size:13.5px">${esc(u.name)}</div>
             <div class="muted" style="margin-top:2px">${esc(u.employeeNumber)} · ${esc(u.capacity||u.jobTitle||employeeRoleLabel(u.role))}</div>
           </div>
-          ${u.role==='lead'?`
-          <button data-go="portal-employees">${icon('users')} إدارة الموظفين</button>
-          <button data-go="portal-reports">${icon('gauge')} التقارير والأداء</button>
-          <button id="backupBtn">${icon('doc')} نسخة احتياطية</button>
-          <button id="importBtn">${icon('tasks')} استيراد من ملف Excel</button>
-          <button data-go="portal-trash">${icon('trash')} سلة المحذوفات</button>
+          ${!isViewer()?`
+            ${u.role==='lead'?`
+            <button data-go="portal-employees">${icon('users')} إدارة الموظفين</button>
+            <button data-go="portal-reports">${icon('gauge')} التقارير والأداء</button>
+            <button id="backupBtn">${icon('doc')} نسخة احتياطية</button>
+            <button id="importBtn">${icon('tasks')} استيراد من ملف Excel</button>
+            <button data-go="portal-trash">${icon('trash')} سلة المحذوفات</button>
+            `:''}
+            <button data-go="portal-newsletters">${icon('doc')} النشرة الشهرية</button>
+            <button data-go="portal-account">${icon('id')} حسابي</button>
+            <div class="menu-divider"></div>
           `:''}
-          <button data-go="portal-newsletters">${icon('doc')} النشرة الشهرية</button>
-          <button data-go="portal-account">${icon('id')} حسابي</button>
-          <div class="menu-divider"></div>
           <button class="danger" id="logoutBtn">${icon('logout')} تسجيل الخروج</button>
         </div>`:''}
       </div>`:''}
@@ -1054,24 +1071,27 @@ function notifPanelHtml(){
   </div>`;
 }
 function bottomNavHtml(){
+  const items=isViewer()?[{key:'portal-visits',label:'الزيارات',icon:'pin'}]:NAV_ITEMS;
   return `<div class="bottomnav"><div class="bottomnav-inner">
-    ${NAV_ITEMS.map(it=>`
+    ${items.map(it=>`
       <button class="navitem ${S.route===it.key?'active':''}" data-go="${it.key}">
         ${icon(it.icon)}<span>${it.label}</span>
       </button>`).join('')}
   </div></div>`;
 }
 function workspaceSidebarHtml(){
-  const links=[
-    ...NAV_ITEMS,
-    {key:'portal-newsletters',label:'النشرة الشهرية',icon:'doc'},
-    ...(S.user&&S.user.role==='lead'?[
-      {key:'portal-employees',label:'إدارة الموظفين',icon:'users'},
-      {key:'portal-reports',label:'التقارير والأداء',icon:'gauge'},
-      {key:'portal-trash',label:'سلة المحذوفات',icon:'trash'}
-    ]:[]),
-    {key:'portal-account',label:'حسابي',icon:'id'}
-  ];
+  const links=isViewer()
+    ? [{key:'portal-visits',label:'الزيارات',icon:'pin'}]
+    : [
+      ...NAV_ITEMS,
+      {key:'portal-newsletters',label:'النشرة الشهرية',icon:'doc'},
+      ...(S.user&&S.user.role==='lead'?[
+        {key:'portal-employees',label:'إدارة الموظفين',icon:'users'},
+        {key:'portal-reports',label:'التقارير والأداء',icon:'gauge'},
+        {key:'portal-trash',label:'سلة المحذوفات',icon:'trash'}
+      ]:[]),
+      {key:'portal-account',label:'حسابي',icon:'id'}
+    ];
   return `<aside class="workspace-sidebar" aria-label="القائمة الرئيسية">
     <div class="sidebar-caption">مساحة عمل فريق التصوير</div>
     <nav class="sidebar-links" aria-label="أقسام المنصة">
@@ -1106,9 +1126,10 @@ function render(){
   if(!S.user){ go('landing'); return; }
 
   let inner='';
-  const viewerBlockedRoutes=new Set(['portal-request-add','portal-request-edit','portal-visit-add','portal-task-add','portal-meeting-add','portal-newsletter-add','portal-newsletter-edit','portal-employees','portal-reports','portal-trash']);
-  if(isViewer()&&viewerBlockedRoutes.has(S.route)) inner=`<div class="section"><div class="empty-state">${icon('eye')}<h3>صلاحية اطلاع فقط</h3><p>يمكن لهذا الحساب مشاهدة البيانات فقط دون إضافة أو تعديل أو حذف.</p></div></div>`;
-  else if(S.route==='portal-dashboard') inner=renderDashboard();
+  if(isViewer() && !['portal-visits','portal-visit-detail'].includes(S.route)){
+    go('portal-visits'); return;
+  }
+  if(S.route==='portal-dashboard') inner=renderDashboard();
   else if(S.route==='portal-requests') inner=renderRequestsList();
   else if(S.route==='portal-request-add') inner=renderRequestAddInternal();
   else if(S.route==='portal-request-edit') inner=renderRequestEdit(S.routeParam);
@@ -2198,7 +2219,7 @@ function renderVisitsList(){
     : S.visits.filter(v=>monthKey(v.date)===active).sort((a,b)=>b.date.localeCompare(a.date));
   return `
   <div class="section-title-row"><h2>الزيارات</h2>
-    <button class="btn btn-primary btn-sm" data-go="portal-visit-add">${icon('plus')} إضافة زيارة</button>
+    ${!isViewer()?`<button class="btn btn-primary btn-sm" data-go="portal-visit-add">${icon('plus')} إضافة زيارة</button>`:''}
   </div>
   <div class="chiprow" id="visitsChiprow">
     ${months.map(m=>`<button class="chip ${active===m?'on':''}" data-month="${m}">${monthLabel(m)}</button>`).join('')}
@@ -2399,8 +2420,8 @@ function renderVisitDetail(id){
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:8px;flex-wrap:wrap">
     <button class="btn btn-ghost btn-sm" data-back-nav>${icon('chev')} رجوع</button>
     <div style="display:flex;gap:8px">
-      ${(S.user.role==='lead'&&v.certified===false)?`<button class="btn btn-gold btn-sm" id="certifyVisitBtn">${icon('check')} اعتماد</button>`:''}
-      ${(S.user.role==='lead'||v.createdBy===S.user.name)?`<button class="btn btn-danger btn-sm" id="deleteVisitBtn">${icon('trash')} حذف الزيارة</button>`:''}
+      ${(!isViewer()&&S.user.role==='lead'&&v.certified===false)?`<button class="btn btn-gold btn-sm" id="certifyVisitBtn">${icon('check')} اعتماد</button>`:''}
+      ${(!isViewer()&&(S.user.role==='lead'||v.createdBy===S.user.name))?`<button class="btn btn-danger btn-sm" id="deleteVisitBtn">${icon('trash')} حذف الزيارة</button>`:''}
     </div>
   </div>
   ${v.certified===false?`
@@ -2434,17 +2455,22 @@ function renderVisitDetail(id){
       </div>
     </div>
     <div id="siteRowsWrap">${sites.map((s,i)=>siteRowHtml(i,s)).join('')}</div>
-    <button type="button" class="btn btn-outline btn-block" id="addSiteBtn" style="margin-bottom:16px">${icon('plus')} إضافة موقع آخر في نفس الزيارة</button>
-    <button class="btn btn-primary btn-block safe-save-btn" type="submit" style="padding:15px">${icon('check')} حفظ التعديلات</button>
+    ${!isViewer()?`<button type="button" class="btn btn-outline btn-block" id="addSiteBtn" style="margin-bottom:16px">${icon('plus')} إضافة موقع آخر في نفس الزيارة</button>
+    <button class="btn btn-primary btn-block safe-save-btn" type="submit" style="padding:15px">${icon('check')} حفظ التعديلات</button>`:''}
   </form>
   `;
 }
 function wireVisitDetail(id){
   formInProgress=true;
   $all('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
-  $all('[data-back-nav]').forEach(b=>b.addEventListener('click',()=>history.back()));
+  $all('[data-back-nav]').forEach(b=>b.addEventListener('click',()=>go('portal-visits')));
   const v=S.visits.find(x=>x.id===id);
   if(!v) return;
+  if(isViewer()){
+    const form=$('#visitEditForm');
+    if(form) form.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true);
+    return;
+  }
   const sitesCount=(v.sites&&v.sites.length)?v.sites.length:1;
   visitSiteRows=sitesCount;
   for(let i=0;i<sitesCount;i++) wireSiteRow(i);
